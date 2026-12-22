@@ -122,6 +122,8 @@ export function gitLab() {
     limited: false,
     // Writes refused, with GitLab's words.
     refuse: null as string | null,
+    // Signed in, but the token is in a keyring glab can't open, as a daemon started without my session finds it.
+    locked: false,
     wrote: [] as { path: string; body: Record<string, unknown> }[],
   };
   const json = (body: unknown, code = 0): CliAnswer => ({ code, stdout: JSON.stringify(body), stderr: "" });
@@ -131,10 +133,23 @@ export function gitLab() {
     await Promise.resolve();
     if (args[0] === "config") return { code: 0, stdout: `${HOST}\n`, stderr: "" };
     if (site.limited) return { code: 1, stdout: "", stderr: "HTTP 429 Too Many Requests" };
-    if (args[0] === "auth")
-      return json({
-        hosts: [site.login ? { host: HOST, state: "success", user: site.login, token_source: "keyring" } : { host: HOST, state: "error", error: "401 Unauthorized", token_source: "none" }],
-      });
+    // glab's own words, on stderr as it prints them: a tick on the sign-in, or the cross on its request and the box repeating it.
+    if (args[0] === "auth") {
+      if (!site.login)
+        return {
+          code: 1,
+          stdout: "",
+          stderr: `${HOST}\n  x ${HOST}: API call failed: GET https://${HOST}/api/v4/user: 401 {message: 401 Unauthorized}\n  ! No token found (checked config file, keyring, and environment variables).\n\n   ERROR  \n\n  X could not authenticate to one or more of the configured GitLab instances..\n`,
+        };
+      const found = site.locked ? "  ! No token found (checked config file, keyring, and environment variables)." : "  ✓ Token found: ****";
+      return site.locked
+        ? {
+            code: 1,
+            stdout: "",
+            stderr: `${HOST}\n  x ${HOST}: API call failed: GET https://${HOST}/api/v4/user: 401 {message: 401 Unauthorized}\n${found}\n\n   ERROR  \n\n  X could not authenticate to one or more of the configured GitLab instances..\n`,
+          }
+        : { code: 0, stdout: "", stderr: `${HOST}\n  ✓ Logged in to ${HOST} as ${site.login} (keyring)\n  ✓ REST API Endpoint: https://${HOST}/api/v4/${found}\n` };
+    }
     const path = args.at(-1)!;
     if (args[1] !== "graphql") {
       const method = args.includes("--method") ? args[args.indexOf("--method") + 1] : "GET";

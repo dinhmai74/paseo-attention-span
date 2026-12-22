@@ -3,6 +3,7 @@ import type { AttentionView, Target } from "../../shared/attention";
 import { gitLab, HOST, issue, mr, PATH, user } from "./fake";
 import { gitLabHost } from "./source";
 import { harness, now } from "../test-harness";
+import { hostLines } from "../../shared/hosts";
 
 // What only GitLab does, from what glab answers to what's shown, and what reaches GitLab from a tap.
 
@@ -99,6 +100,20 @@ describe("GitLab's lists", () => {
       [5, "3", "1", undefined],
       [7, undefined, undefined, undefined],
     ]);
+  });
+});
+
+describe("what glab says of the sign-in", () => {
+  // glab answers its status in words on stderr, unlike gh's JSON, and a flag it never had is what left GitLab unreadable.
+  it("SRC-07: signed in, the checklist says who as; a token glab can't reach says so, and that a keyring may be why", async () => {
+    const { site, run } = gitLab();
+    const h = harness({ refreshMinutes: 600 }, { gitHub: false, adapters: (clock) => [gitLabHost(run, clock)] });
+    await h.start();
+    const adapter = gitLabHost(run);
+    const lines = hostLines(await h.service.setup()).map(({ title }) => title);
+    site.locked = true;
+    const settings = await adapter.source(HOST).cliStatus(true);
+    expect([lines, settings.login, settings.error]).toEqual([["GitLab CLI installed", "Signed in to GitLab as me"], null, expect.stringContaining("keyring")]);
   });
 });
 

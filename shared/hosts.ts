@@ -43,7 +43,7 @@ export function blocks(status: SetupStatus): boolean {
 }
 
 // The checklist's lines on hosts. One switched off is said only when none is on: until then nothing is missing.
-export function hostLines(status: SetupStatus): ChecklistLine[] {
+export function hostLines(status: Pick<SetupStatus, "hosts" | "unchecked">): ChecklistLine[] {
   const unchecked = uncheckedLines(status).map((title): ChecklistLine => ({ key: title, state: "optional", title }));
   if (everyHostOff(status))
     return [

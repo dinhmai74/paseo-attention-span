@@ -27,7 +27,7 @@ import { gitLabContext, gitLabDefaultBranch, gitLabDetails } from "./context";
 import { gitLabCoverage, labelScopes } from "./coverage";
 import { closers as closersOf, gitLabHistory, lookUpHands, lookUpIssues, lookUpReopenings, present, refsOf, stillOpen } from "./lookups";
 import { covering, type LastRead, unclaimedIssues, unclaimedPlaces } from "./unclaimed";
-import { failedStatus, parsed } from "../cli";
+import { type CliAnswer, failedStatus, parsed } from "../cli";
 import { glabError, NoGlab, patient, type RunGlab } from "./glab";
 import type { EndedChange, Person } from "../model";
 import { type Adapter, type LiveAsk, type LiveFound, otherAccount, type Source } from "../source";
@@ -49,7 +49,6 @@ const cli = (host: string): HostCli => ({ name: "glab", title: "GitLab CLI", sit
 
 // A host in `glab auth status`, checked by glab with a request to it.
 interface AuthStatus {
-  host: string;
   // "success" or "error".
   state: string;
   user?: string;
@@ -59,14 +58,42 @@ interface AuthStatus {
   api_endpoint?: string;
 }
 
-// Asks of that host only. Fails when glab can't tell; never having signed in there is an answer.
+// glab has no JSON for its status, unlike gh: it names the host, then a tick or a cross on each thing about it, all of it on stderr,
+// even as it succeeds. Under those it boxes what went wrong, repeating it in the last line ("could not authenticate to one or more…"),
+// or says a host isn't signed in to.
+const LOGGED_IN = /^\s*[✓✔]\s+Logged in to \S+ as (\S+)/;
+const ENDPOINT = /^\s*[✓✔]\s+REST API Endpoint: (\S+)/;
+const CROSSED = /^\s*[x✗X]\s+(.+)$/;
+const NO_TOKEN = /^\s*!?\s*No token found/i;
+const NOT_SIGNED_IN = /has not been authenticated/i;
+// The box, which repeats in its last line what it says, and the suggestions under it, which are glab's words rather than GitLab's.
+const BOXED = /^\s*(?:[✓✔!]|ERROR\b|Try --help|If a wrapper)/;
+
+function readStatus({ code, stdout, stderr }: CliAnswer): AuthStatus {
+  const lines = `${stdout}\n${stderr}`.split("\n");
+  // With no token it can find, glab says so on a line of its own: "! No token found (checked config file, keyring, and environment
+  // variables)." A token it found is a tick, whatever came of it.
+  const noToken = lines.some((line) => NO_TOKEN.test(line));
+  const signedIn = LOGGED_IN.exec(lines.find((line) => LOGGED_IN.test(line)) ?? "")?.[1];
+  const endpoint = ENDPOINT.exec(lines.find((line) => ENDPOINT.test(line)) ?? "")?.[1];
+  // Signed in, and GitLab answered: a cross then is on a working token's scope, not on the sign-in.
+  if (signedIn && !noToken) return { state: "success", user: signedIn, ...(endpoint ? { api_endpoint: endpoint } : {}) };
+  // What GitLab said, where it said it: the cross on its answer, else what's left once the box repeating it is taken out.
+  const crossed = lines.flatMap((line) => CROSSED.exec(line)?.[1].trim().replace(/\.\.$/, ".") ?? []);
+  const said = lines
+    .map((line) => line.trim())
+    .filter((line) => line && !BOXED.test(line))
+    .join(" ");
+  const error = crossed[0] ?? (/^\S+$/.test(said) ? "" : said);
+  return { state: "error", ...(noToken ? { token_source: "none" } : {}), ...(endpoint ? { api_endpoint: endpoint } : {}), error: error || glabError({ code, stdout, stderr }) };
+}
+
+// Asks of that host only, in what it prints. Fails when glab can't tell; never having signed in there is an answer.
 async function authStatus(run: RunGlab, host: string): Promise<AuthStatus | undefined> {
-  const answer = await run(["auth", "status", "--hostname", host, "--output", "json"], { timeoutMs: STATUS_TIMEOUT_MS });
-  const body = parsed<{ hosts?: AuthStatus[]; error?: { message?: string } }>(answer.stdout);
-  if (Array.isArray(body?.hosts)) return body.hosts[0];
-  const message = body?.error?.message;
-  if (message && /authenticated/.test(message)) return undefined;
-  throw new Error(message ?? (answer.code ? glabError(answer) : "glab auth status didn't answer in JSON"));
+  const answer = await run(["auth", "status", "--hostname", host], { timeoutMs: STATUS_TIMEOUT_MS });
+  const status = readStatus(answer);
+  if (!status.user && NOT_SIGNED_IN.test(`${answer.stdout} ${answer.stderr}`)) return undefined;
+  return status;
 }
 
 // No token, or one that's turned away.
