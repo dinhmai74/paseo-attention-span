@@ -100,7 +100,10 @@ export function gitLabActions(run: RunGlab, ask: Ask, status: () => Promise<CliS
   // The fields of a mutation by their aliases, each with what it refused.
   type Payloads<T> = Record<string, T & { errors: string[] }>;
   async function mutate<T = object>(mutation: string, variables: Record<string, unknown>, done: RegExp = /^$/): Promise<Payloads<T>> {
-    const answer: CliAnswer = await run(["api", "graphql", "--hostname", host, "--input", "-"], { input: JSON.stringify({ query: mutation, variables }), timeoutMs: WRITE_TIMEOUT_MS });
+    const answer: CliAnswer = await run(["api", "graphql", "--hostname", host, "--header", "Content-Type: application/json", "--input", "-"], {
+      input: JSON.stringify({ query: mutation, variables }),
+      timeoutMs: WRITE_TIMEOUT_MS,
+    });
     const body = parsed<{ data?: Record<string, (T & { errors: string[] | null }) | null> | null; errors?: GitLabError[]; message?: string; error_description?: string }>(answer.stdout);
     const payloads = Object.values(body?.data ?? {});
     const errors = [...(body?.errors ?? []).map(({ message }) => message), ...payloads.flatMap((payload) => payload?.errors ?? [])].filter((error) => !done.test(error));

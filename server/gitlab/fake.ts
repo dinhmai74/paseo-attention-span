@@ -160,6 +160,10 @@ export function gitLab() {
       if (path.endsWith("/merge")) return json({ state: "merged", merge_user: { username: site.login } });
       return json(body.state_event ? { state: body.state_event === "close" ? "closed" : "opened" } : {});
     }
+    // glab's --input does not set a Content-Type, and gitlab.com answers that body as an empty form. Its -f form does.
+    const headers = args.flatMap((arg, index) => (arg === "--header" ? [args[index + 1]] : []));
+    if (args.includes("--input") && !headers.some((header) => /^content-type:\s*application\/json\b/i.test(header)))
+      return { code: 1, stdout: JSON.stringify({ errors: [{ message: "Unexpected end of document", locations: [] }] }), stderr: "glab: Unexpected end of document" };
     const { query, variables = {} } = JSON.parse(input!) as { query: string; variables?: Record<string, unknown> };
     if (!site.login) return json({ data: { currentUser: null } });
     const lacks = site.older.filter((field) => new RegExp(`\\b${field.split(".")[1]}\\b`).test(query));

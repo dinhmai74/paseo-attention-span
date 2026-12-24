@@ -81,7 +81,12 @@ export async function gitLabQuery<T>(
 ): Promise<GitLabAnswer<T>> {
   for (;;) {
     const sent = new Set(missing);
-    const answer = await run(["api", "graphql", "--hostname", host, "--input", "-"], { input: JSON.stringify({ query: build(sent), variables }), timeoutMs });
+    // glab's --input sends the bytes without a Content-Type; gitlab.com then reads the body as a form and answers
+    // "Unexpected end of document". Say that this is JSON, as its -f form and our REST writes already do.
+    const answer = await run(["api", "graphql", "--hostname", host, "--header", "Content-Type: application/json", "--input", "-"], {
+      input: JSON.stringify({ query: build(sent), variables }),
+      timeoutMs,
+    });
     const body = parsed<{ data?: T | null; errors?: GitLabError[]; message?: string }>(answer.stdout);
     if (body?.data) return { data: body.data, errors: body.errors ?? [] };
     const errors = (body?.errors ?? []).map(({ message }) => message);
